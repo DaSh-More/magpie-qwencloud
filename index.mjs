@@ -3,7 +3,7 @@
 // this plugin adds only the sign-in and the usage windows.
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { cdpSignIn } from "./src/cdp.mjs"
+import { cdpSignIn, accountOptions } from "./src/cdp.mjs"
 import { usageWindows, refreshSecToken } from "./src/usage.mjs"
 
 const ID = "qwencloud-token-plan"
@@ -14,12 +14,14 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
     auth: {
       provider: ID,
       methods: [
-        { type: "oauth", label: "Qwen Cloud console (browser)", authorize: async () => {
-          const c = await signInImpl({ storageDir: PROFILE_DIR })
-          const body = { type: "oauth", ...c, expires: 0 }
-          await client?.auth?.set?.({ path: { id: ID }, body })
-          return body
-        } },
+        { type: "oauth", label: "Qwen Cloud console (browser)",
+          prompts: [{ type: "select", key: "account", message: "Which account?", get options() { return accountOptions(PROFILE_DIR) } }],
+          authorize: async (inputs) => {
+            const c = await signInImpl({ storageDir: PROFILE_DIR, account: inputs?.account })
+            const body = { type: "oauth", ...c, expires: 0 }
+            await client?.auth?.set?.({ path: { id: ID }, body })
+            return body
+          } },
       ],
       // the plan's windows, as magpie's built-in shows them. A lapsed cookie
       // marks the sign-in expired so magpie alerts and offers Sign in again.

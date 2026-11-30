@@ -1,12 +1,14 @@
-// Takes the console sign-in from a browser the plugin opens: a fresh
-// Chromium profile per sign-in with a debug port. The user logs in normally
-// (SSO/captcha); CDP reads the cookies (HttpOnly included) and the page's
-// ALIYUN_CONSOLE_CONFIG. A fresh profile per sign-in lets any account log in
-// (multi-account); magpie keeps the accounts apart by accountId (CURRENT_PK).
+// Takes the console sign-in from a browser the plugin opens. Each account
+// keeps its own persistent Chromium profile (profiles/<accountId>); the
+// sign-in prompt lists them, and re-authing an account reuses its profile
+// (already logged in → instant cookie refresh). A new account gets a fresh
+// profile, kept under its accountId after login. CDP reads the cookies
+// (HttpOnly included) and ALIYUN_CONSOLE_CONFIG; magpie keeps accounts apart
+// by accountId (CURRENT_PK).
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
 import { join } from "node:path"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, renameSync } from "node:fs"
 
 const CONSOLE_URL = "https://home.qwencloud.com/analytics/token-plan/individual?region=ap-southeast-1"
 const BROWSERS = ["chromium", "chromium-browser", "vivaldi", "vivaldi-stable", "google-chrome", "google-chrome-stable"]
@@ -38,6 +40,37 @@ export function isAuthed(config) {
 export function accountOf(config) {
   const pk = String(config?.CURRENT_PK ?? "")
   return { accountId: pk, account: config?.ACCOUNT_NAME || pk }
+}
+
+const profilesDir = (storageDir) => join(storageDir, "profiles")
+
+// the sign-in prompt's choices: the accounts that have a kept profile, plus New
+export function accountOptions(storageDir) {
+  let ids = []
+  try {
+    ids = readdirSync(profilesDir(storageDir), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()
+  } catch { /* none yet */ }
+  return [...ids.map((id) => ({ label: id, value: id })), { label: "➕ New account", value: "new" }]
+}
+
+// reuse the account's kept profile (instant re-auth), or a fresh one for a new account
+export function chooseProfile(storageDir, account) {
+  mkdirSync(storageDir, { recursive: true })
+  const kept = account && account !== "new" ? join(profilesDir(storageDir), account) : null
+  if (kept && existsSync(kept)) return { profile: kept, reuse: true }
+  return { profile: mkdtempSync(join(storageDir, "login-")), reuse: false }
+}
+
+// keep the profile under the account actually logged in, so the next sign-in reuses it
+export function persistProfile(profile, storageDir, accountId) {
+  const dir = profilesDir(storageDir)
+  mkdirSync(dir, { recursive: true })
+  const dest = join(dir, accountId)
+  if (profile !== dest) {
+    rmSync(dest, { recursive: true, force: true })
+    renameSync(profile, dest)
+  }
+  return dest
 }
 
 function freePort() {
@@ -86,13 +119,13 @@ const wsOpen = (ws) =>
     ws.addEventListener("error", () => reject(new Error("CDP websocket failed")), { once: true })
   })
 
-export async function cdpSignIn({ storageDir, timeoutMs = 300000, headless = false, spawnImpl = spawn, fetchImpl = fetch, which = Bun.which } = {}) {
+export async function cdpSignIn({ storageDir, account, timeoutMs = 300000, headless = false, spawnImpl = spawn, fetchImpl = fetch, which = Bun.which } = {}) {
   const bin = findBrowser(which)
   if (!bin) throw new Error("no Chromium-based browser found (chromium/vivaldi/google-chrome)")
   if (!storageDir) throw new Error("storageDir is required")
   const port = await freePort()
-  mkdirSync(storageDir, { recursive: true })
-  const profile = mkdtempSync(join(storageDir, "login-"))
+  const { profile, reuse } = chooseProfile(storageDir, account)
+  let persisted = false
   const args = [
     `--user-data-dir=${profile}`,
     `--remote-debugging-port=${port}`,
@@ -141,9 +174,11 @@ export async function cdpSignIn({ storageDir, timeoutMs = 300000, headless = fal
     const cookie = cookieHeader(cookies || [], "home.qwencloud.com")
     try { ws.close() } catch { /* already closed */ }
     if (!cookie) throw new Error("logged in but no console cookies were read")
+    persistProfile(profile, storageDir, accountOf(config).accountId)
+    persisted = true
     return { cookie, secToken: config.SEC_TOKEN, ...accountOf(config), region: "ap-southeast-1" }
   } finally {
     try { proc.kill("SIGTERM") } catch { /* already gone */ }
-    try { rmSync(profile, { recursive: true, force: true }) } catch { /* best-effort cleanup */ }
+    if (!persisted && !reuse) { try { rmSync(profile, { recursive: true, force: true }) } catch { /* best-effort cleanup */ } }
   }
 }
