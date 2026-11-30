@@ -1,0 +1,10 @@
+{
+  "name": "magpie-qwencloud",
+  "version": "0.1.0",
+  "description": "Qwen Cloud Token Plan usage for magpie, signed in through the console in a browser (CDP)",
+  "type": "module",
+  "main": "./opencode.mjs",
+  "exports": { ".": "./opencode.mjs" },
+  "keywords": ["opencode", "opencode-plugin", "magpie", "qwencloud"],
+  "license": "MIT"
+}
