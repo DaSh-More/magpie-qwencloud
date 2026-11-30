@@ -258,3 +258,27 @@ qw-cookies.json`) и **инжектить их через CDP `Network.setCookie
 Пресетный `qwencloud-token-plan` (на ключах) остаётся отдельным провайдером —
 реактивный резерв; чтобы пользоваться проактивом, выбирайте модели
 `qwencloud-token-plan-plugin/*`.
+
+## Генерация картинок (реализовано и проверено)
+
+Ошибка первого исследования: генерация ищется не на OpenAI-совместимом пути
+(`/compatible-mode/v1/images/generations` → 404), а на нативном Model Studio:
+
+- Картинки: `POST /api/v1/services/aigc/multimodal-generation/generation`
+  (синхронно, `output.choices[0].message.content[].image` → URL на OSS).
+- Видео: `POST /api/v1/services/aigc/video-generation/video-synthesis`
+  (`X-DashScope-Async: enable` → task_id) + `GET /api/v1/tasks/{id}` →
+  SUCCEEDED + video_url.
+
+Реализация в плагине: `config.models` добавляет 3 image-модели
+(`qwen-image-3.0-pro`, `wan2.7-image`, `wan2.7-image-pro`) с
+`modalities: {input:["text"], output:["image"]}`; `loader.fetch` перехватывает
+`/images/generations`, зовёт Model Studio и отвечает в форме OpenAI
+`{created, data:[{url}]}`; остальные запросы пробрасываются на `MAAS`
+(`/v1` отрезается) или `ANTHROPIC` для `/v1/messages`.
+
+Проверено вживую: `POST /v1/images/generations` через gateway → 200 за 68с,
+PNG 2400×1792 (через аккаунт 5152996063180972).
+
+Видео: magpie маршрутизирует `/v1/videos` только к Grok/xAI, поэтому видео
+через magpie недоступно; нативный путь maas работает (task → SUCCEEDED).

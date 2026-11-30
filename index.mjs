@@ -32,6 +32,11 @@ const CATALOG = {
 }
 const CONTEXTS = { "qwen4-max": 1000000 }
 
+// the plan's image models: generated through the Model Studio endpoint, not
+// the OpenAI-compatible one (which answers 404 on this host)
+const IMAGE_MODELS = { "qwen-image-3.0-pro": "Qwen-Image-3.0-Pro", "wan2.7-image": "Wan2.7-Image", "wan2.7-image-pro": "Wan2.7-Image-Pro" }
+const IMAGE_ENDPOINT = "https://token-plan.maas.qwencloudapi.com/api/v1/services/aigc/multimodal-generation/generation"
+
 const catalogModels = (contexts = CONTEXTS) =>
   Object.fromEntries(
     Object.entries(CATALOG).map(([id, name]) => [
@@ -43,7 +48,43 @@ const catalogModels = (contexts = CONTEXTS) =>
 // a model that isn't a chat turn: image, audio, video, speech, embeddings
 const NOT_CHAT = /(^|[-._])(image|audio|video|asr|tts|realtime|ocr|embed|rerank|vl)([-._]|$)/i
 
-// the vendor's own list, so a model added later appears without a plugin update
+const imageModels = () =>
+  Object.fromEntries(
+    Object.entries(IMAGE_MODELS).map(([id, name]) => [
+      id,
+      { name, modalities: { input: ["text"], output: ["image"] }, limit: { context: 0, output: 0 } },
+    ]),
+  )
+
+// imageRequest turns an OpenAI images request into the Model Studio one and
+// its answer back into the OpenAI shape magpie (and agents) expect
+async function imageRequest(input, init, key, fetchImpl = fetch) {
+  let req = {}
+  try {
+    req = JSON.parse(typeof init.body === "string" ? init.body : await new Response(init.body).text())
+  } catch { /* an unreadable body is refused below */ }
+  const model = String(req.model ?? "").split("/").pop()
+  const prompt = req.prompt ?? ""
+  if (!prompt) return new Response(JSON.stringify({ error: { message: "an image request needs a prompt" } }), { status: 400, headers: { "content-type": "application/json" } })
+  const body = JSON.stringify({ model, input: { messages: [{ role: "user", content: [{ text: prompt }] }] } })
+  const res = await fetchImpl(IMAGE_ENDPOINT, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body,
+  })
+  const out = await res.json().catch(() => null)
+  const image = (out?.output?.choices?.[0]?.message?.content ?? []).find((c) => c?.type === "image")?.image
+  if (!image) {
+    return new Response(JSON.stringify(out ?? { error: { message: "the image endpoint gave no image" } }), {
+      status: res.ok === false ? res.status : 502,
+      headers: { "content-type": "application/json" },
+    })
+  }
+  return new Response(JSON.stringify({ created: Math.floor(Date.now() / 1000), data: [{ url: image }] }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  })
+}
 async function fetchModelIds(key, fetchImpl = fetch) {
   const res = await fetchImpl(`${MAAS}/models`, { headers: { Authorization: `Bearer ${key}`, accept: "application/json" } })
   if (res.ok === false) throw new Error(`models list HTTP ${res.status}`)
@@ -95,7 +136,22 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
       async loader(getAuth) {
         const auth = await getAuth()
         if (auth?.type !== "oauth" || !auth.key) return {}
-        return { baseURL: MAAS, apiKey: auth.key }
+        const key = auth.key
+        return {
+          baseURL: MAAS,
+          apiKey: key,
+          // magpie hands every request for this provider here: images go to
+          // the Model Studio endpoint, the rest to the plan's own hosts
+          async fetch(input, init = {}) {
+            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+            const path = new URL(url).pathname
+            if (path.endsWith("/images/generations")) return imageRequest(input, init, key, fetchImpl)
+            const target = path === "/v1/messages" ? ANTHROPIC + path : MAAS + path.replace(/^\/v1/, "")
+            const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined))
+            headers.set("authorization", `Bearer ${key}`)
+            return fetchImpl(target, { ...init, headers })
+          },
+        }
       },
     },
     provider: {
@@ -119,7 +175,7 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
     async config(config) {
       config.provider ??= {}
       const was = config.provider[ID] ?? {}
-      const models = catalogModels(was.contexts)
+      const models = { ...catalogModels(was.contexts), ...imageModels() }
       for (const id of was.delisted ?? []) delete models[id]
       config.provider[ID] = {
         name: "Qwen Cloud Token Plan",
