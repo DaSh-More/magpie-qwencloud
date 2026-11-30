@@ -305,3 +305,25 @@ PNG 2400×1792 (через аккаунт 5152996063180972).
 Заодно исправлено: `loader.fetch` больше не переписывает chat-запрос (это ломало
 stream — пустой ответ/404); он пропускает его как есть, а перехватывает только
 `/images/generations`.
+
+## Видео (реализовано и проверено) — поправка к прежнему выводу
+
+Прежний вывод «видео через magpie недоступно» был неверным: полное сообщение
+magpie перечисляет и «a provider's models its own model list marks `kind:
+"video"`». Достаточно объявить модели с `modalities.output: ["video"]` и
+перехватить три пути.
+
+- `src/video.mjs`: `videoModels()` (`wan3.0-video`, `happyhorse-1.1-r2v`,
+  `output: ["video"]`), `videoPath()` (create/get/content),
+  `handleVideoFetch`:
+  - `POST /v1/videos` → `POST /api/v1/services/aigc/video-generation/video-synthesis`
+    (`X-DashScope-Async: enable`) → `id = "<model>::<task_id>"`, `status: queued`;
+  - `GET /v1/videos/{id}` → `GET /api/v1/tasks/{task_id}` → status/progress/url
+    (PENDING→queued, RUNNING→in_progress, SUCCEEDED→completed, FAILED→failed с
+    причиной);
+  - `GET /v1/videos/{id}/content` → скачивает `video_url` и стримит байты.
+- `loader.fetch` проверяет видео-пути первыми.
+
+Проверено вживую через magpie: `POST /v1/videos` → id, опрос → `completed` за
+~4 мин, `/content` → `video/mp4` 8.4 МБ (оранжевый робот машет — по промпту).
+60/60 тестов.
