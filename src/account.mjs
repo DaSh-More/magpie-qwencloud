@@ -12,9 +12,10 @@ function cleaned(name) {
 const MOST = 120
 
 export function safeAccountName(name) {
-  const original = String(name ?? "").slice(0, MOST)
-  const base = cleaned(original)
-  if (base === original && original && !/^\.+$/.test(original)) return base
+  const original = String(name ?? "")
+  const shown = original.slice(0, MOST)
+  const base = cleaned(shown).slice(0, MOST)
+  if (base === shown && shown && !/^\.+$/.test(shown) && shown.length === original.length) return base
   const digest = createHash("sha256").update(original).digest("hex").slice(0, 8)
   return `${base || "account"}-${digest}`
 }

@@ -73,11 +73,14 @@ function wavRate(bytes) {
 
 // a container this file does not recognise is still audio when the request's
 // own content-type says audio/*, so a rarely used codec is not refused
+const MIME_FORMAT = { "audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac", "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/x-m4a": "mp4", "audio/m4a": "mp4", "audio/webm": "webm", "audio/amr": "amr" }
+
 function fallbackAudio(bytes, init) {
   if (!bytes.length) return null
   const type = String(new Headers(init.headers).get("content-type") ?? "").split(";")[0].trim().toLowerCase()
   if (!type.startsWith("audio/")) return null
-  return { bytes, mime: type, format: type.split("/")[1] || "wav", sampleRate: 16000 }
+  // the same names the signature table uses, so a codec is called one thing
+  return { bytes, mime: type, format: (MIME_FORMAT[type] ?? type.split("/")[1]) || "wav", sampleRate: 16000 }
 }
 
 // the audio skips the multipart wrapper magpie may hand us: the first RIFF,
