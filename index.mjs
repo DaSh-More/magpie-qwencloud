@@ -9,6 +9,7 @@ import { usageWindows, refreshSecToken } from "./src/usage.mjs"
 const ID = "qwencloud-token-plan"
 const PROFILE_DIR = join(homedir(), ".local/share/magpie/qwencloud-browser")
 const MAAS = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"
+const ANTHROPIC = "https://token-plan.maas.qwencloudapi.com/apps/anthropic"
 
 // The plan's chat models, declared here so the provider needs no preset key to
 // list them (a keyed account serves them through loader).
@@ -91,7 +92,17 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
       const was = config.provider[ID] ?? {}
       const models = catalogModels(was.contexts)
       for (const id of was.delisted ?? []) delete models[id]
-      config.provider[ID] = { name: "Qwen Cloud Token Plan", ...was, models }
+      config.provider[ID] = {
+        name: "Qwen Cloud Token Plan",
+        icon: "qwen-color",
+        billing: "plan",
+        chat: MAAS,
+        anthropic: `${ANTHROPIC}`,
+        website: "https://docs.qwencloud.com/token-plan/overview",
+        keysUrl: "https://home.qwencloud.com/analytics/token-plan/individual",
+        ...was,
+        models,
+      }
     },
   }
 }

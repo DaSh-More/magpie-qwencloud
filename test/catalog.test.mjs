@@ -24,3 +24,15 @@ test("config keeps the operator's delisted models and URL settings", async () =>
   expect(p.delisted).toEqual(["glm-5.2"])
   expect(p.models["glm-5.2"]).toBeUndefined()
 })
+test("config carries the parity fields of the preset provider", async () => {
+  const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
+  const config = { provider: {} }
+  await plugin.config(config)
+  const p = config.provider["qwencloud-token-plan"]
+  expect(p.icon).toBe("qwen-color")
+  expect(p.chat).toContain("compatible-mode/v1")
+  expect(p.anthropic).toContain("/apps/anthropic")
+  expect(p.website).toContain("qwencloud.com")
+  expect(p.keysUrl).toContain("analytics/token-plan")
+  expect(p.billing).toBe("plan")
+})
