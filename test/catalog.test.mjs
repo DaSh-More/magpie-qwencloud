@@ -64,3 +64,12 @@ test("provider.models without a key returns what it has", async () => {
   const base = { auto: { name: "Auto" } }
   expect(await plugin.provider.models({ models: base }, {})).toEqual(base)
 })
+
+test("the plugin names itself Qwen Token Plan Plus and carries an icon", async () => {
+  const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
+  const config = { provider: {} }
+  await plugin.config(config)
+  expect(config.provider["qwencloud-token-plan"].name).toBe("Qwen Token Plan Plus")
+  expect(plugin.auth.icon).toMatch(/^data:image\/svg\+xml/)
+  expect(plugin.auth.icon.length).toBeLessThan(1 << 20)
+})

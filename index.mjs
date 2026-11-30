@@ -3,10 +3,14 @@
 // this plugin adds only the sign-in and the usage windows.
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { readFileSync } from "node:fs"
 import { cdpSignIn, accountOptions } from "./src/cdp.mjs"
 import { usageWindows, refreshSecToken } from "./src/usage.mjs"
 
 const ID = "qwencloud-token-plan"
+const NAME = "Qwen Token Plan Plus"
+// the picture magpie shows for this plugin: an SVG data URI it checks itself
+const ICON = `data:image/svg+xml;base64,${readFileSync(new URL("./assets/icon.svg", import.meta.url)).toString("base64")}`
 const PROFILE_DIR = join(homedir(), ".local/share/magpie/qwencloud-browser")
 const MAAS = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"
 const ANTHROPIC = "https://token-plan.maas.qwencloudapi.com/apps/anthropic"
@@ -96,6 +100,7 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
   return {
     auth: {
       provider: ID,
+      icon: ICON,
       methods: [
         { type: "oauth", label: "Qwen Cloud console (browser)",
           prompts: [
@@ -178,7 +183,7 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
       const models = { ...catalogModels(was.contexts), ...imageModels() }
       for (const id of was.delisted ?? []) delete models[id]
       config.provider[ID] = {
-        name: "Qwen Cloud Token Plan",
+        name: NAME,
         icon: "qwen-color",
         billing: "plan",
         chat: MAAS,
