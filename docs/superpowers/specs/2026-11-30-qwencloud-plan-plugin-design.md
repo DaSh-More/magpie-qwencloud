@@ -405,3 +405,13 @@ quarterly project report…"}`. 67/67 тестов.
 - Тесты: добавлены ветки ошибок TTS/ASR (нет текста, нет аудио, не-http адрес,
   не-JSON ответ, GET на аудио-маршрут), поправлены устаревшие заголовки и
   мёртвый захват в `test/images.test.mjs`.
+
+### Третий проход (rerun OCR по фиксам)
+
+- `safeAccountName`: точечные имена (`.`, `..`, `...`) и пустое → `_`
+  (path traversal закрыт).
+- `audioBytes`: `ftyp` ищется на смещении 4 (box size), а тело без сигнатуры
+  принимается, если content-type `audio/*` (редкий кодек не отвергается).
+- `cdp.emailFromPage`: таймер очищается (`clearTimeout`).
+- `video`: `seconds` в ответе — валидированный; `submit_time` трактуется как
+  UTC; host берётся из `base.mjs` (включая `IMAGE_ENDPOINT`).
