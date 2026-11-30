@@ -202,3 +202,25 @@ Sign-in prompt «Which account?» (select, getter `options` читает кат�
   постоянный профиль не удаляется.
 - Проверено: prompt работает в magpie CLI («Which account? 1. ➕ New account»),
   reuse выбирает `profiles/<accountId>`. 33/33 тестов.
+
+## Фикс: session-cookie и мгновенная переавторизация (проверено вживую)
+
+Причина, почему reuse профиля просил полный логин: auth-cookie консоли
+(`login_qwencloud_ticket`, `login_aliyunid_pk`, `account_info_switch`, `sca`,
+`atpsida`) — **session-scoped**: умирают при закрытии браузера и не пишутся на
+диск профиля. Поэтому один только профиль логин не сохранял.
+
+Решение: хранить полные cookie-объекты per-account (`profiles/<accountId>/
+qw-cookies.json`) и **инжектить их через CDP `Network.setCookie` при reuse**,
+затем `Page.navigate` на консоль. Не зависит от записи session-cookie на диск.
+
+Также исправлена форма результата входа под хост magpie:
+- `authorize` возвращает `{method:"auto", url:"", instructions, callback}` (не
+  кред напрямую); хост зовёт `callback()`.
+- `callback` возвращает `{type:"success", provider, refresh:"", ...cred,
+  expires:0}` — `refresh:""` обязателен (хостовый `keptAs` иначе «gave nothing
+  to keep»); хост сам сохраняет кред (`client.auth.set` больше не нужен).
+- Отмена → `{type:"failed", error}`.
+
+Проверено вживую: выбор аккаунта → reuse → инжект cookie → «✓ signed in» за
+~2.9с без ручного логина. 34/34 тестов.

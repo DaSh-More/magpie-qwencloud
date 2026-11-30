@@ -8,7 +8,7 @@
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
 import { join } from "node:path"
-import { mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, renameSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, renameSync, readFileSync, writeFileSync } from "node:fs"
 
 const CONSOLE_URL = "https://home.qwencloud.com/analytics/token-plan/individual?region=ap-southeast-1"
 const BROWSERS = ["chromium", "chromium-browser", "vivaldi", "vivaldi-stable", "google-chrome", "google-chrome-stable"]
@@ -22,14 +22,34 @@ export function findBrowser(which = Bun.which) {
   return null
 }
 
+const matchesDomain = (c, domain) => {
+  const d = String(c.domain || "").replace(/^\./, "")
+  return d && (domain === d || domain.endsWith("." + d))
+}
+
 export function cookieHeader(cookies, domain) {
-  return cookies
-    .filter((c) => {
-      const d = String(c.domain || "").replace(/^\./, "")
-      return d && (domain === d || domain.endsWith("." + d))
-    })
-    .map((c) => `${c.name}=${c.value}`)
-    .join("; ")
+  return cookies.filter((c) => matchesDomain(c, domain)).map((c) => `${c.name}=${c.value}`).join("; ")
+}
+
+const consoleCookies = (cookies) => (cookies || []).filter((c) => matchesDomain(c, "home.qwencloud.com"))
+
+// the console's auth cookies are session-scoped: they die when the browser
+// closes and never reach the profile's disk. Keep them per account and inject
+// them on reuse, so a re-auth opens already logged in.
+const COOKIES_FILE = "qw-cookies.json"
+function saveCookies(dir, cookies) {
+  try { writeFileSync(join(dir, COOKIES_FILE), JSON.stringify(cookies)) } catch { /* best effort */ }
+}
+function loadCookies(dir) {
+  try { return JSON.parse(readFileSync(join(dir, COOKIES_FILE), "utf8")) } catch { return [] }
+}
+async function injectCookies(cdp, cookies) {
+  const future = Math.floor(Date.now() / 1000) + 30 * 86400
+  for (const ck of cookies) {
+    try {
+      await cdp.send("Network.setCookie", { name: ck.name, value: ck.value, domain: ck.domain, path: ck.path || "/", secure: !!ck.secure, httpOnly: !!ck.httpOnly, sameSite: ck.sameSite, expires: future })
+    } catch { /* one cookie refused is not fatal */ }
+  }
 }
 
 export function isAuthed(config) {
@@ -159,6 +179,13 @@ export async function cdpSignIn({ storageDir, account, timeoutMs = 300000, headl
     const ws = new WebSocket(page.webSocketDebuggerUrl)
     await wsOpen(ws)
     const cdp = new CDP(ws)
+    if (reuse) {
+      const stored = loadCookies(profile)
+      if (stored.length) {
+        await injectCookies(cdp, stored)
+        try { await cdp.send("Page.navigate", { url: CONSOLE_URL }) } catch { /* navigating */ }
+      }
+    }
     let config = null
     while (Date.now() < deadline) {
       if (exited) throw Object.assign(new Error("the browser was closed"), { cancelled: true })
@@ -174,7 +201,8 @@ export async function cdpSignIn({ storageDir, account, timeoutMs = 300000, headl
     const cookie = cookieHeader(cookies || [], "home.qwencloud.com")
     try { ws.close() } catch { /* already closed */ }
     if (!cookie) throw new Error("logged in but no console cookies were read")
-    persistProfile(profile, storageDir, accountOf(config).accountId)
+    const dest = persistProfile(profile, storageDir, accountOf(config).accountId)
+    saveCookies(dest, consoleCookies(cookies))
     persisted = true
     return { cookie, secToken: config.SEC_TOKEN, ...accountOf(config), region: "ap-southeast-1" }
   } finally {
