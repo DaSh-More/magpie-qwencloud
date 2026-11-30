@@ -1,17 +1,35 @@
 // Qwen Cloud Token Plan: usage read through a console sign-in taken from a
 // browser the plugin opens (CDP). Models stay served by the preset API key;
 // this plugin adds only the sign-in and the usage windows.
-const ID = "qwencloud-token-plan"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { cdpSignIn } from "./src/cdp.mjs"
+import { usageWindows, refreshSecToken } from "./src/usage.mjs"
 
-export async function QwenCloudPlugin({ client, magpie } = {}) {
+const ID = "qwencloud-token-plan"
+const PROFILE_DIR = join(homedir(), ".local/share/magpie/qwencloud-browser")
+
+export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch } = {}) {
   return {
     auth: {
       provider: ID,
       methods: [
-        { type: "oauth", label: "Qwen Cloud console (browser)", authorize: async () => ({ type: "oauth", cookie: "test" }) },
+        { type: "oauth", label: "Qwen Cloud console (browser)", authorize: () => cdpSignIn({ storageDir: PROFILE_DIR }) },
       ],
-      async usage() {
-        return { error: "not implemented", signIn: "kept" }
+      // the plan's windows, as magpie's built-in shows them. A lapsed cookie
+      // marks the sign-in expired so magpie alerts and offers Sign in again.
+      async usage(getAuth) {
+        const auth = await getAuth()
+        if (auth?.type !== "oauth" || !auth.cookie) return { error: "not signed in", signIn: "kept" }
+        return usageWindows({ cookie: auth.cookie, secToken: auth.secToken, region: auth.region, account: auth.account }, fetchImpl)
+      },
+      async refresh(auth) {
+        if (auth?.type !== "oauth" || !auth.cookie) return undefined
+        try {
+          return { ...auth, secToken: await refreshSecToken(auth.cookie, fetchImpl) }
+        } catch {
+          return undefined
+        }
       },
     },
     async config(config) {
