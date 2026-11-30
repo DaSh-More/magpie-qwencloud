@@ -10,6 +10,35 @@ const ID = "qwencloud-token-plan"
 const PROFILE_DIR = join(homedir(), ".local/share/magpie/qwencloud-browser")
 const MAAS = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"
 
+// The plan's chat models, declared here so the provider needs no preset key to
+// list them (a keyed account serves them through loader).
+const CATALOG = {
+  "qwen3.7-max": "Qwen3.7-Max",
+  "qwen3.7-plus": "Qwen3.7-Plus",
+  "qwen3.6-flash": "Qwen3.6-Flash",
+  "qwen3.8-max": "Qwen3.8-Max",
+  "qwen3.8-flash": "Qwen3.8-Flash",
+  "qwen4-max": "Qwen4-Max",
+  "glm-5.2": "GLM-5.2",
+  "glm-5.3": "GLM-5.3",
+  "deepseek-v4-pro": "DeepSeek-V4-Pro",
+  "deepseek-v4-pro-0813": "DeepSeek-V4-Pro-0813",
+  "deepseek-v4-flash-0731": "DeepSeek-V4-Flash-0731",
+  "deepseek-v4.1-flash": "DeepSeek-V4.1-Flash",
+  "deepseek-v4.1-flash-1017": "DeepSeek-V4.1-Flash-1017",
+  "wan3.0-video": "Wan3.0-Video",
+  auto: "Auto",
+}
+const CONTEXTS = { "qwen4-max": 1000000 }
+
+const catalogModels = (contexts = CONTEXTS) =>
+  Object.fromEntries(
+    Object.entries(CATALOG).map(([id, name]) => [
+      id,
+      { name, tool_call: true, reasoning: true, limit: { context: contexts[id] ?? 0, output: 0 }, attachment: id === "wan3.0-video" },
+    ]),
+  )
+
 export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signInImpl = cdpSignIn } = {}) {
   return {
     auth: {
@@ -60,7 +89,9 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
     async config(config) {
       config.provider ??= {}
       const was = config.provider[ID] ?? {}
-      config.provider[ID] = { ...was }
+      const models = catalogModels(was.contexts)
+      for (const id of was.delisted ?? []) delete models[id]
+      config.provider[ID] = { name: "Qwen Cloud Token Plan", ...was, models }
     },
   }
 }
