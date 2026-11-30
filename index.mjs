@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs"
 import { cdpSignIn, accountOptions } from "./src/cdp.mjs"
 import { usageWindows, refreshSecToken } from "./src/usage.mjs"
 
-const ID = "qwencloud-token-plan"
+const ID = "qwencloud-plus"
 const NAME = "Qwen Token Plan Plus"
 // the picture magpie shows for this plugin: an SVG data URI it checks itself
 const ICON = `data:image/svg+xml;base64,${readFileSync(new URL("./assets/icon.svg", import.meta.url)).toString("base64")}`

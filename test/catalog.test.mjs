@@ -5,7 +5,7 @@ test("config declares the model catalog itself (no preset key needed)", async ()
   const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
   const config = { provider: {} }
   await plugin.config(config)
-  const p = config.provider["qwencloud-token-plan"]
+  const p = config.provider["qwencloud-plus"]
   const models = p.models
   expect(Array.isArray(models)).toBe(false)
   expect(Object.keys(models).length).toBe(18) // 15 chat + 3 image
@@ -16,9 +16,9 @@ test("config declares the model catalog itself (no preset key needed)", async ()
 
 test("config keeps the operator's delisted models and URL settings", async () => {
   const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
-  const config = { provider: { "qwencloud-token-plan": { chat: "https://x/v1", anthropic: "https://x/anthropic", delisted: ["glm-5.2"] } } }
+  const config = { provider: { "qwencloud-plus": { chat: "https://x/v1", anthropic: "https://x/anthropic", delisted: ["glm-5.2"] } } }
   await plugin.config(config)
-  const p = config.provider["qwencloud-token-plan"]
+  const p = config.provider["qwencloud-plus"]
   expect(p.chat).toBe("https://x/v1")
   expect(p.anthropic).toBe("https://x/anthropic")
   expect(p.delisted).toEqual(["glm-5.2"])
@@ -28,7 +28,7 @@ test("config carries the parity fields of the preset provider", async () => {
   const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
   const config = { provider: {} }
   await plugin.config(config)
-  const p = config.provider["qwencloud-token-plan"]
+  const p = config.provider["qwencloud-plus"]
   expect(p.icon).toBe("qwen-color")
   expect(p.chat).toContain("compatible-mode/v1")
   expect(p.anthropic).toContain("/apps/anthropic")
@@ -69,7 +69,15 @@ test("the plugin names itself Qwen Token Plan Plus and carries an icon", async (
   const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
   const config = { provider: {} }
   await plugin.config(config)
-  expect(config.provider["qwencloud-token-plan"].name).toBe("Qwen Token Plan Plus")
+  expect(config.provider["qwencloud-plus"].name).toBe("Qwen Token Plan Plus")
   expect(plugin.auth.icon).toMatch(/^data:image\/svg\+xml/)
   expect(plugin.auth.icon.length).toBeLessThan(1 << 20)
+})
+
+test("the provider id is its own, not the built-in preset's", async () => {
+  const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
+  expect(plugin.auth.provider).toBe("qwencloud-plus")
+  const config = { provider: {} }
+  await plugin.config(config)
+  expect(config.provider["qwencloud-plus"]).toBeTruthy()
 })

@@ -22,15 +22,15 @@ test("auth.usage without a sign-in keeps it", async () => {
 
 test("the browser sign-in method is declared", async () => {
   const plugin = await QwenCloudPlugin({ client, magpie: {} })
-  expect(plugin.auth.provider).toBe("qwencloud-token-plan")
+  expect(plugin.auth.provider).toBe("qwencloud-plus")
   expect(plugin.auth.methods[0].type).toBe("oauth")
   expect(typeof plugin.auth.methods[0].authorize).toBe("function")
 })
 
 test("config keeps the preset provider's settings", async () => {
   const plugin = await QwenCloudPlugin({ client, magpie: {} })
-  const config = { provider: { "qwencloud-token-plan": { key: "sk-x", models: { auto: {} }, chat: "https://x" } } }
+  const config = { provider: { "qwencloud-plus": { key: "sk-x", models: { auto: {} }, chat: "https://x" } } }
   await plugin.config(config)
-  expect(config.provider["qwencloud-token-plan"].key).toBe("sk-x")
-  expect(config.provider["qwencloud-token-plan"].chat).toBe("https://x")
+  expect(config.provider["qwencloud-plus"].key).toBe("sk-x")
+  expect(config.provider["qwencloud-plus"].chat).toBe("https://x")
 })

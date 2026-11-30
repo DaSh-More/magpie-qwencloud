@@ -10,7 +10,7 @@ test("config declares the image models with an image output", async () => {
   const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
   const config = { provider: {} }
   await plugin.config(config)
-  const m = config.provider["qwencloud-token-plan"].models["qwen-image-3.0-pro"]
+  const m = config.provider["qwencloud-plus"].models["qwen-image-3.0-pro"]
   expect(m).toBeTruthy()
   expect(m.modalities.output).toContain("image")
 })
@@ -26,7 +26,7 @@ test("loader.fetch answers /images/generations from the dashscope endpoint", asy
   const res = await opts.fetch("http://gateway/v1/images/generations", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "qwencloud-token-plan-plugin/qwen-image-3.0-pro", prompt: "a red apple", size: "1024x1024" }),
+    body: JSON.stringify({ model: "qwencloud-plus/qwen-image-3.0-pro", prompt: "a red apple", size: "1024x1024" }),
   })
   const out = await res.json()
   expect(seen.url).toContain("/api/v1/services/aigc/multimodal-generation/generation")
