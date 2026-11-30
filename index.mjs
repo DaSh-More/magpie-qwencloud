@@ -40,6 +40,17 @@ const catalogModels = (contexts = CONTEXTS) =>
     ]),
   )
 
+// a model that isn't a chat turn: image, audio, video, speech, embeddings
+const NOT_CHAT = /(^|[-._])(image|audio|video|asr|tts|realtime|ocr|embed|rerank|vl)([-._]|$)/i
+
+// the vendor's own list, so a model added later appears without a plugin update
+async function fetchModelIds(key, fetchImpl = fetch) {
+  const res = await fetchImpl(`${MAAS}/models`, { headers: { Authorization: `Bearer ${key}`, accept: "application/json" } })
+  if (res.ok === false) throw new Error(`models list HTTP ${res.status}`)
+  const body = await res.json()
+  return (body?.data ?? []).map((m) => m?.id).filter(Boolean)
+}
+
 export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signInImpl = cdpSignIn } = {}) {
   return {
     auth: {
@@ -85,6 +96,24 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
         const auth = await getAuth()
         if (auth?.type !== "oauth" || !auth.key) return {}
         return { baseURL: MAAS, apiKey: auth.key }
+      },
+    },
+    provider: {
+      id: ID,
+      // the vendor's list on top of the declared catalog: a model the vendor
+      // adds later shows up without a plugin update; a failed read keeps the
+      // catalog (and the catalog still names the models it knows)
+      async models(provider, { auth } = {}) {
+        const base = provider?.models ?? catalogModels()
+        if (!auth?.key) return base
+        const ids = await fetchModelIds(auth.key, fetchImpl).catch(() => null)
+        if (!ids?.length) return base
+        const out = { ...base }
+        for (const id of ids) {
+          if (out[id] || NOT_CHAT.test(id)) continue
+          out[id] = { name: CATALOG[id] ?? id, tool_call: true, reasoning: true, limit: { context: CONTEXTS[id] ?? 0, output: 0 } }
+        }
+        return out
       },
     },
     async config(config) {

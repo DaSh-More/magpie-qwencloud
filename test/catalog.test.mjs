@@ -36,3 +36,31 @@ test("config carries the parity fields of the preset provider", async () => {
   expect(p.keysUrl).toContain("analytics/token-plan")
   expect(p.billing).toBe("plan")
 })
+
+test("provider.models pulls new models from the vendor list", async () => {
+  const fetchImpl = async (url) => ({
+    ok: true,
+    json: async () => ({ data: [{ id: "qwen3.8-flash" }, { id: "qwen5-ultra" }, { id: "qwen-image-4.0-pro" }, { id: "qwen-audio-3.1-tts" }] }),
+  })
+  const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {}, fetchImpl })
+  const got = await plugin.provider.models({ models: { "qwen3.8-flash": { name: "Qwen3.8-Flash" } } }, { auth: { key: "sk-x" } })
+  expect(got["qwen3.8-flash"].name).toBe("Qwen3.8-Flash")
+  expect(got["qwen5-ultra"]).toBeTruthy()
+  expect(got["qwen5-ultra"].name).toBe("qwen5-ultra")
+  expect(got["qwen-image-4.0-pro"]).toBeUndefined()
+  expect(got["qwen-audio-3.1-tts"]).toBeUndefined()
+})
+
+test("provider.models keeps the catalog when the vendor list fails", async () => {
+  const fetchImpl = async () => { throw new Error("offline") }
+  const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {}, fetchImpl })
+  const base = { "qwen3.8-flash": { name: "Qwen3.8-Flash" } }
+  const got = await plugin.provider.models({ models: base }, { auth: { key: "sk-x" } })
+  expect(got).toEqual(base)
+})
+
+test("provider.models without a key returns what it has", async () => {
+  const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
+  const base = { auto: { name: "Auto" } }
+  expect(await plugin.provider.models({ models: base }, {})).toEqual(base)
+})
