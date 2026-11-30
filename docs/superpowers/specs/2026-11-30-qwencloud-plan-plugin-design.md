@@ -327,3 +327,17 @@ magpie перечисляет и «a provider's models its own model list marks 
 Проверено вживую через magpie: `POST /v1/videos` → id, опрос → `completed` за
 ~4 мин, `/content` → `video/mp4` 8.4 МБ (оранжевый робот машет — по промпту).
 60/60 тестов.
+
+## Аудио: почему не покрыто (по докам Qwen Cloud)
+
+Из `docs.qwencloud.com/developer-guides/speech/*.md`:
+
+- `qwen-audio-3.0-tts-plus` и `-tts-flash` — **только WebSocket**; HTTP есть лишь у
+  `qwen-audio-3.1-tts-plus/flash`, которых в Token Plan нет (`Model not exist`).
+- `qwen-audio-3.0-asr-flash` — HTTP, но через `ap-southeast-1.maas.qwencloudapi.com`
+  (`multimodal-generation` + `input_audio` + `X-DashScope-SSE: disable`); ключ
+  Token Plan там отвергается (`401 InvalidApiKey`) — это другой тип ключа.
+- `-realtime-plus` — WebSocket-сессия, маршрута в magpie нет.
+
+Итог: аудио вне подписки Token Plan. Работало бы с обычным API-ключом
+Qwen Cloud (не token plan), отдельной веткой плагина на `ap-southeast-1.maas`.
