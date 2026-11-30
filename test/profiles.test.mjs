@@ -53,3 +53,19 @@ test("persistProfile replaces an old profile of the same account", () => {
   expect(existsSync(join(dir, "profiles", "999", "new"))).toBe(true)
   expect(existsSync(join(dir, "profiles", "999", "old"))).toBe(false)
 })
+test("cdpSignIn reuses the selected account's kept profile", async () => {
+  const { EventEmitter } = await import("node:events")
+  const { cdpSignIn } = await import("../src/cdp.mjs")
+  const dir = fresh()
+  mkdirSync(join(dir, "profiles", "111"), { recursive: true })
+  let usedDir
+  const spawnImpl = (bin, args) => {
+    usedDir = args.find((a) => a.startsWith("--user-data-dir="))
+    const p = new EventEmitter()
+    p.kill = () => {}
+    setTimeout(() => p.emit("exit", 0), 5)
+    return p
+  }
+  await expect(cdpSignIn({ storageDir: dir, account: "111", timeoutMs: 3000, spawnImpl, fetchImpl: async () => { throw new Error("x") }, which: () => "/usr/bin/chromium" })).rejects.toMatchObject({ cancelled: true })
+  expect(usedDir).toBe(`--user-data-dir=${join(dir, "profiles", "111")}`)
+})
