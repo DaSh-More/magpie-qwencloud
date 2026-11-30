@@ -1,0 +1,128 @@
+// Takes the console sign-in from a browser the plugin opens: a dedicated,
+// persistent Chromium profile with a debug port. The user logs in normally
+// (SSO/captcha); CDP reads the cookies (HttpOnly included) and the page's
+// ALIYUN_CONSOLE_CONFIG. The profile persists, so a re-login is already
+// authenticated and only refreshes the cookies.
+import { spawn } from "node:child_process"
+import { createServer } from "node:http"
+import { join } from "node:path"
+
+const CONSOLE_URL = "https://home.qwencloud.com/analytics/token-plan/individual?region=ap-southeast-1"
+const BROWSERS = ["chromium", "chromium-browser", "vivaldi", "vivaldi-stable", "google-chrome", "google-chrome-stable"]
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+export function findBrowser(which = Bun.which) {
+  for (const name of BROWSERS) {
+    const p = which(name)
+    if (p) return p
+  }
+  return null
+}
+
+export function cookieHeader(cookies, domain) {
+  return cookies
+    .filter((c) => {
+      const d = String(c.domain || "").replace(/^\./, "")
+      return d && (domain === d || domain.endsWith("." + d))
+    })
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ")
+}
+
+export function isAuthed(config) {
+  return !!config && !!config.CURRENT_PK && !!config.SEC_TOKEN && config.SEC_TOKEN !== "0"
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address()
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+class CDP {
+  constructor(ws) {
+    this.ws = ws
+    this.id = 0
+    this.pending = new Map()
+    ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString())
+      const p = this.pending.get(msg.id)
+      if (p) {
+        this.pending.delete(msg.id)
+        msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result)
+      }
+    })
+  }
+  send(method, params = {}) {
+    const id = ++this.id
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ id, method, params }))
+    })
+  }
+}
+
+const wsOpen = (ws) =>
+  new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true })
+    ws.addEventListener("error", () => reject(new Error("CDP websocket failed")), { once: true })
+  })
+
+export async function cdpSignIn({ storageDir, timeoutMs = 300000, headless = false, spawnImpl = spawn, fetchImpl = fetch, which = Bun.which } = {}) {
+  const bin = findBrowser(which)
+  if (!bin) throw new Error("no Chromium-based browser found (chromium/vivaldi/google-chrome)")
+  if (!storageDir) throw new Error("storageDir is required")
+  const port = await freePort()
+  const args = [
+    `--user-data-dir=${join(storageDir, "browser-profile")}`,
+    `--remote-debugging-port=${port}`,
+    "--no-first-run", "--no-default-browser-check", "--no-proxy-server",
+    ...(headless ? ["--headless=new"] : []),
+    "--new-window", CONSOLE_URL,
+  ]
+  const proc = spawnImpl(bin, args, { stdio: "ignore" })
+  const deadline = Date.now() + timeoutMs
+  const list = async () => {
+    try {
+      const r = await fetchImpl(`http://127.0.0.1:${port}/json/list`)
+      return await r.json()
+    } catch {
+      return []
+    }
+  }
+  try {
+    let page
+    while (Date.now() < deadline) {
+      const targets = await list()
+      page = targets.find((t) => t.type === "page" && /qwencloud\.com/.test(t.url || "")) || targets.find((t) => t.type === "page")
+      if (page?.webSocketDebuggerUrl) break
+      await sleep(500)
+    }
+    if (!page?.webSocketDebuggerUrl) throw Object.assign(new Error("the console page did not open"), { cancelled: true })
+    const ws = new WebSocket(page.webSocketDebuggerUrl)
+    await wsOpen(ws)
+    const cdp = new CDP(ws)
+    let config = null
+    while (Date.now() < deadline) {
+      try {
+        const res = await cdp.send("Runtime.evaluate", { expression: "window.ALIYUN_CONSOLE_CONFIG", returnByValue: true })
+        config = res?.result?.value ?? null
+      } catch { /* page navigating */ }
+      if (isAuthed(config)) break
+      await sleep(1500)
+    }
+    if (!isAuthed(config)) throw Object.assign(new Error("sign-in timed out or was cancelled"), { cancelled: true })
+    const { cookies } = await cdp.send("Storage.getCookies", {})
+    const cookie = cookieHeader(cookies || [], "home.qwencloud.com")
+    try { ws.close() } catch { /* already closed */ }
+    if (!cookie) throw new Error("logged in but no console cookies were read")
+    return { cookie, secToken: config.SEC_TOKEN, account: config.ACCOUNT_NAME || String(config.CURRENT_PK), region: "ap-southeast-1" }
+  } finally {
+    try { proc.kill("SIGTERM") } catch { /* already gone */ }
+  }
+}
