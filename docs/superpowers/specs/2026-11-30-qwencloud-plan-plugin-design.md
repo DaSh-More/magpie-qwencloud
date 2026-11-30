@@ -366,3 +366,23 @@ Qwen Cloud (не token plan), отдельной веткой плагина н�
 Проверено через magpie: `/v1/audio/speech` → `audio/x-wav` 88 КБ (RIFF WAVE,
 24 кГц), `/v1/audio/transcriptions` (multipart) → `{"text":"Please send the
 quarterly project report…"}`. 67/67 тестов.
+
+## Правки по OCR (37 замечаний)
+
+Исправлено:
+
+- **high** `src/video.mjs`: `return create(...)` без `await` — ошибка сети уходила
+  unhandled rejection мимо `try/catch`; теперь `await`, ответ 502.
+- **high** `src/audio.mjs`: MIME брался из `content-type` (у multipart — неверный);
+  теперь по сигнатуре байтов (RIFF/ID3/fLaC/OggS/ftyp), тело без сигнатуры — 400.
+- **high (security)** `src/cdp.mjs`: email из ответа сервера шёл прямо в имя
+  каталога; добавлен `safeAccountName` (path traversal невозможен).
+- **medium** `src/video.mjs`: `content()` проверяет `res.ok`; `seconds`
+  валидируется (NaN не уходит); `emailFromPage` получил таймаут 15 с.
+- **medium** `index.mjs`: `handleAudioFetch/handleVideoFetch` получают URL, а не
+  `Request` (иначе `String(input)` = `"[object Request]"`).
+- Тесты: фикстура с настоящим email заменена синтетической.
+
+Не исправлено (low, осознанно): вложенные тернарники, мёртвый код и устаревшие
+заголовки в тестах, дрейф `created_at` при опросе, дублирование хелпера задачи,
+хардкод хоста в трёх файлах.
