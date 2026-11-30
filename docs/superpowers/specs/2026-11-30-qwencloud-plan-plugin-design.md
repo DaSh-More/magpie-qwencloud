@@ -224,3 +224,18 @@ qw-cookies.json`) и **инжектить их через CDP `Network.setCookie
 
 Проверено вживую: выбор аккаунта → reuse → инжект cookie → «✓ signed in» за
 ~2.9с без ручного логина. 34/34 тестов.
+
+## Связка ключ + console-аккаунт (проактивный routing)
+
+Цель: аккаунт = API-ключ + console-сессия; routing по аккаунтам знает остаток
+плана и переключает проактивно (до 429).
+
+- `auth.loader(getAuth)`: если у аккаунта есть `key` → `{baseURL: maas
+  compatible-mode, apiKey: auth.key}` — инференс обслуживается ключом аккаунта.
+  Без ключа → `{}` (аккаунт только usage).
+- Sign-in prompt: select «Which account?» + text «API key (sk-…)». `authorize`
+  кладёт `key: inputs.apiKey` в кред рядом с cookie/secToken/accountId.
+- `usage` по-прежнему читает план по cookie аккаунта.
+- Миграция: пер-вход в каждый аккаунт с его ключом (console мгновенный через
+  профиль), убрать пресетные ключи провайдера, `routing=usage|drain` по аккаунтам.
+- Инференс и остаток теперь у одного аккаунта → routing выбирает по остатку.
