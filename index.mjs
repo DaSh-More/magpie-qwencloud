@@ -184,6 +184,7 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signI
       for (const id of was.delisted ?? []) delete models[id]
       config.provider[ID] = {
         name: NAME,
+        npm: "@ai-sdk/openai-compatible",
         icon: "qwen-color",
         billing: "plan",
         chat: MAAS,

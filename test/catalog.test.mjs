@@ -81,3 +81,10 @@ test("the provider id is its own, not the built-in preset's", async () => {
   await plugin.config(config)
   expect(config.provider["qwencloud-plus"]).toBeTruthy()
 })
+
+test("config declares the API the provider speaks", async () => {
+  const plugin = await QwenCloudPlugin({ client: { auth: {} }, magpie: {} })
+  const config = { provider: {} }
+  await plugin.config(config)
+  expect(config.provider["qwencloud-plus"].npm).toBe("@ai-sdk/openai-compatible")
+})
