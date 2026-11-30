@@ -282,3 +282,26 @@ PNG 2400×1792 (через аккаунт 5152996063180972).
 
 Видео: magpie маршрутизирует `/v1/videos` только к Grok/xAI, поэтому видео
 через magpie недоступно; нативный путь maas работает (task → SUCCEEDED).
+
+## Аккаунты называются email (реализовано)
+
+Консоль Qwen Cloud не отдаёт email ни в `ALIYUN_CONSOLE_CONFIG`
+(`ACCOUNT_NAME`/`ACCOUNT_PRINCIPAL_NAME` пустые), ни в `/tool/user/info.json`
+(только secToken). Email есть у Account Center:
+
+`POST https://home.qwencloud.com/data/api.json?product=AccountCenter&action=QueryBasicSettings`
+(тело `product=AccountCenter&action=QueryBasicSettings&sec_token=…`) →
+`data.Data.SecurityEmail`.
+
+Запрос идёт **из самой страницы** через CDP `Runtime.evaluate` (same-origin,
+её cookie): плагин может стоять за прокси, который не достаёт консоль.
+
+- `accountId` аккаунта = email (профиль браузера тоже называется email'ом),
+  email не получен → старый id (`CURRENT_PK`).
+- Хелпер `src/account.mjs: fetchAccountEmail` (тесты, fallback-путь).
+- Проверено: аккаунты показываются как `danila-763@yandex.ru` и
+  `danila20031223@gmail.com`; routing=usage шлёт запросы в аккаунт с остатком.
+
+Заодно исправлено: `loader.fetch` больше не переписывает chat-запрос (это ломало
+stream — пустой ответ/404); он пропускает его как есть, а перехватывает только
+`/images/generations`.
