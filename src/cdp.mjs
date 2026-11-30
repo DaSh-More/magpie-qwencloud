@@ -44,11 +44,17 @@ function freePort() {
   })
 }
 
-class CDP {
+export class CDP {
   constructor(ws) {
     this.ws = ws
     this.id = 0
     this.pending = new Map()
+    const fail = () => {
+      for (const p of this.pending.values()) p.reject(Object.assign(new Error("CDP connection closed"), { cancelled: true }))
+      this.pending.clear()
+    }
+    ws.addEventListener("close", fail)
+    ws.addEventListener("error", fail)
     ws.addEventListener("message", (ev) => {
       const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString())
       const p = this.pending.get(msg.id)
@@ -86,6 +92,9 @@ export async function cdpSignIn({ storageDir, timeoutMs = 300000, headless = fal
     "--new-window", CONSOLE_URL,
   ]
   const proc = spawnImpl(bin, args, { stdio: "ignore" })
+  let exited = false
+  proc.once?.("exit", () => { exited = true })
+  proc.once?.("error", () => { exited = true })
   const deadline = Date.now() + timeoutMs
   const list = async () => {
     try {
@@ -98,6 +107,7 @@ export async function cdpSignIn({ storageDir, timeoutMs = 300000, headless = fal
   try {
     let page
     while (Date.now() < deadline) {
+      if (exited) throw Object.assign(new Error("the browser was closed"), { cancelled: true })
       const targets = await list()
       page = targets.find((t) => t.type === "page" && /qwencloud\.com/.test(t.url || "")) || targets.find((t) => t.type === "page")
       if (page?.webSocketDebuggerUrl) break
@@ -109,6 +119,7 @@ export async function cdpSignIn({ storageDir, timeoutMs = 300000, headless = fal
     const cdp = new CDP(ws)
     let config = null
     while (Date.now() < deadline) {
+      if (exited) throw Object.assign(new Error("the browser was closed"), { cancelled: true })
       try {
         const res = await cdp.send("Runtime.evaluate", { expression: "window.ALIYUN_CONSOLE_CONFIG", returnByValue: true })
         config = res?.result?.value ?? null

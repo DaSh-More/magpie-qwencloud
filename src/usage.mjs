@@ -18,6 +18,7 @@ export async function fetchUsage({ cookie, secToken, region = "ap-southeast-1" }
     headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded", accept: "application/json, text/plain, */*" },
     body,
   })
+  if (res.ok === false || res.status === 401 || res.status === 403) throw gone(`HTTP ${res.status}`)
   const r = await res.json()
   const inner = r?.data ?? {}
   if (!inner.success) {
@@ -55,8 +56,13 @@ export async function usageWindows({ cookie, secToken, region, account }, fetchI
   } catch (e) {
     if (e.gone) return { error: e.message, signIn: "expired" }
     // a non-gone failure is usually a stale sec_token: refresh it and retry once
+    let fresh
     try {
-      const fresh = await refreshSecToken(cookie, fetchImpl)
+      fresh = await refreshSecToken(cookie, fetchImpl)
+    } catch {
+      return { error: "session expired (no secToken)", signIn: "expired" }
+    }
+    try {
       const u = await read(fresh)
       return { user: account, plan: "Token Plan", windows: [windowOf(u)], signIn: "renewed" }
     } catch (e2) {

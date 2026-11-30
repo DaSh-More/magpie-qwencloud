@@ -14,7 +14,12 @@ export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch } = {}
     auth: {
       provider: ID,
       methods: [
-        { type: "oauth", label: "Qwen Cloud console (browser)", authorize: () => cdpSignIn({ storageDir: PROFILE_DIR }) },
+        { type: "oauth", label: "Qwen Cloud console (browser)", authorize: async () => {
+          const c = await cdpSignIn({ storageDir: PROFILE_DIR })
+          const body = { type: "oauth", ...c, expires: 0 }
+          await client?.auth?.set?.({ path: { id: ID }, body })
+          return body
+        } },
       ],
       // the plan's windows, as magpie's built-in shows them. A lapsed cookie
       // marks the sign-in expired so magpie alerts and offers Sign in again.
