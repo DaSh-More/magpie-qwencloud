@@ -1,11 +1,12 @@
-// Takes the console sign-in from a browser the plugin opens: a dedicated,
-// persistent Chromium profile with a debug port. The user logs in normally
+// Takes the console sign-in from a browser the plugin opens: a fresh
+// Chromium profile per sign-in with a debug port. The user logs in normally
 // (SSO/captcha); CDP reads the cookies (HttpOnly included) and the page's
-// ALIYUN_CONSOLE_CONFIG. The profile persists, so a re-login is already
-// authenticated and only refreshes the cookies.
+// ALIYUN_CONSOLE_CONFIG. A fresh profile per sign-in lets any account log in
+// (multi-account); magpie keeps the accounts apart by accountId (CURRENT_PK).
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
 import { join } from "node:path"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 
 const CONSOLE_URL = "https://home.qwencloud.com/analytics/token-plan/individual?region=ap-southeast-1"
 const BROWSERS = ["chromium", "chromium-browser", "vivaldi", "vivaldi-stable", "google-chrome", "google-chrome-stable"]
@@ -31,6 +32,12 @@ export function cookieHeader(cookies, domain) {
 
 export function isAuthed(config) {
   return !!config && !!config.CURRENT_PK && !!config.SEC_TOKEN && config.SEC_TOKEN !== "0"
+}
+
+// the account's stable id (CURRENT_PK) and its display name
+export function accountOf(config) {
+  const pk = String(config?.CURRENT_PK ?? "")
+  return { accountId: pk, account: config?.ACCOUNT_NAME || pk }
 }
 
 function freePort() {
@@ -84,8 +91,10 @@ export async function cdpSignIn({ storageDir, timeoutMs = 300000, headless = fal
   if (!bin) throw new Error("no Chromium-based browser found (chromium/vivaldi/google-chrome)")
   if (!storageDir) throw new Error("storageDir is required")
   const port = await freePort()
+  mkdirSync(storageDir, { recursive: true })
+  const profile = mkdtempSync(join(storageDir, "login-"))
   const args = [
-    `--user-data-dir=${join(storageDir, "browser-profile")}`,
+    `--user-data-dir=${profile}`,
     `--remote-debugging-port=${port}`,
     "--no-first-run", "--no-default-browser-check", "--no-proxy-server",
     ...(headless ? ["--headless=new"] : []),
@@ -132,8 +141,9 @@ export async function cdpSignIn({ storageDir, timeoutMs = 300000, headless = fal
     const cookie = cookieHeader(cookies || [], "home.qwencloud.com")
     try { ws.close() } catch { /* already closed */ }
     if (!cookie) throw new Error("logged in but no console cookies were read")
-    return { cookie, secToken: config.SEC_TOKEN, account: config.ACCOUNT_NAME || String(config.CURRENT_PK), region: "ap-southeast-1" }
+    return { cookie, secToken: config.SEC_TOKEN, ...accountOf(config), region: "ap-southeast-1" }
   } finally {
     try { proc.kill("SIGTERM") } catch { /* already gone */ }
+    try { rmSync(profile, { recursive: true, force: true }) } catch { /* best-effort cleanup */ }
   }
 }

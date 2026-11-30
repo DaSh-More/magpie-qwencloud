@@ -9,13 +9,13 @@ import { usageWindows, refreshSecToken } from "./src/usage.mjs"
 const ID = "qwencloud-token-plan"
 const PROFILE_DIR = join(homedir(), ".local/share/magpie/qwencloud-browser")
 
-export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch } = {}) {
+export async function QwenCloudPlugin({ client, magpie, fetchImpl = fetch, signInImpl = cdpSignIn } = {}) {
   return {
     auth: {
       provider: ID,
       methods: [
         { type: "oauth", label: "Qwen Cloud console (browser)", authorize: async () => {
-          const c = await cdpSignIn({ storageDir: PROFILE_DIR })
+          const c = await signInImpl({ storageDir: PROFILE_DIR })
           const body = { type: "oauth", ...c, expires: 0 }
           await client?.auth?.set?.({ path: { id: ID }, body })
           return body
