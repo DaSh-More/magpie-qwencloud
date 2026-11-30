@@ -341,3 +341,28 @@ magpie перечисляет и «a provider's models its own model list marks 
 
 Итог: аудио вне подписки Token Plan. Работало бы с обычным API-ключом
 Qwen Cloud (не token plan), отдельной веткой плагина на `ap-southeast-1.maas`.
+
+## Аудио (реализовано и проверено) — поправка к прежнему выводу
+
+Прежний вывод «аудио вне Token Plan» был неверным: я звал не тем путём и полем.
+На token-plan хосте всё работает:
+
+- **ASR** `qwen-audio-3.0-asr-flash`: `POST /api/v1/services/aigc/multimodal-generation/generation`
+  с `input.messages[].content[].input_audio.data` (URL **или** `data:audio/wav;base64,…`)
+  и `X-DashScope-SSE: disable` → `sentence.text`. Проверено и с URL, и с base64.
+- **TTS** `qwen-audio-3.0-tts-plus`:
+  `POST /api/v1/services/audio/tts/SpeechSynthesizer` с `input {text, voice, format}`
+  → `output.audio.url`. Голос обязателен: `longanlufeng` отвечает 200,
+  `longanyuanfei`/`longanfengyue` дают `Engine error [411]`.
+- **Realtime** `qwen-audio-3.0-realtime-plus` — WebSocket-сессия, маршрута в
+  magpie нет; не покрыто.
+
+Реализация: `src/audio.mjs` (`audioModels`, `audioPath`, `handleAudioFetch`),
+`loader.fetch` перехватывает `/v1/audio/speech` и `/v1/audio/transcriptions`
+раньше остального. В config модели объявлены с
+`modalities.output: ["audio"]` (TTS, с `provider.npm/api`) и пустым output
+(транскрипция) — поэтому они не попадают в chat-списки, но эндпоинты работают.
+
+Проверено через magpie: `/v1/audio/speech` → `audio/x-wav` 88 КБ (RIFF WAVE,
+24 кГц), `/v1/audio/transcriptions` (multipart) → `{"text":"Please send the
+quarterly project report…"}`. 67/67 тестов.
