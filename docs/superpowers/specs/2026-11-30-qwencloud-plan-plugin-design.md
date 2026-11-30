@@ -1,0 +1,171 @@
+# Qwen Cloud Token Plan — плагин magpie с браузерной авторизацией (CDP)
+
+Дата: 2026-11-30
+Статус: на утверждение
+
+## Зачем
+
+В magpie уже добавлен провайдер `qwencloud-token-plan` (API-ключ, 16 моделей,
+`billing: plan`), но окна расхода (usage) не читаются: встроенный в magpie
+механизм чтения Qwen Token Plan заточен под китайскую платформу `qianwenai.com`
+(device-flow `t.qianwenai.com`, шлюз `cs-data.qianwenai.com/cli/api.json`), а
+аккаунт пользователя — международный `qwencloud.com`. В бинарнике magpie нет ни
+международного шлюза `ap-southeast-1-cs-data.qwencloud.com`, ни поля
+`per1MonthPercentage`, поэтому встроенный вход этот usage не прочитает.
+
+Хочется: отдельная авторизация для чтения usage, которую легко повторить, когда
+сессия протухнет. Идеал пользователя — плагин открывает страницу, пользователь
+авторизуется как обычно, плагин забирает сессию. Без копипасты Cookie.
+
+## Цели
+
+- Окно расхода Token Plan (Month, % использовано + время сброса) видно в magpie
+  рядом с другими подписками (как `kimi/plan`), в UI/`magpie accounts`/`quotas.json`.
+- Вход: плагин открывает браузерную страницу логина консоли, пользователь входит
+  сам (SSO/капча работают как обычно), плагин забирает сессию автоматически.
+- Переавторизация — одна команда (`magpie plugin login …`); окно открывается уже
+  залогиненным (постоянный профиль), плагин просто обновляет cookie.
+- При протухании сессии magpie помечает вход истёкшим и алертит; повторный вход
+  возвращает чтение.
+
+## Не-цели / анти-цели
+
+- НЕ обслуживать модели плагином — модели уже served пресетным API-ключом
+  провайдера; плагин добавляет только вход + usage.
+- НЕ трогать основной браузерный профиль пользователя (выделенный профиль).
+- НЕ автоматизировать SSO/капчу — пользователь логинится вручную.
+- НЕ хранить API-ключ провайдера в плагине и не читать его.
+- НЕ читать cookie из реального браузера пользователя (хрупко, отвергнуто).
+
+## Ограничения (проверено)
+
+- Международный usage-эндпоинт требует console Cookie + `sec_token`; API-ключ
+  провайдера для usage не годится (naas-хост: все usage-пути 404; шлюз без cookie
+  → `BailianGateway.Login.NotLogined`). Проверено вживую.
+- У международной консоли нет OAuth/device-flow и loopback-callback (в отличие от
+  kiro/китайского Qwen) — сессию можно взять только из браузера.
+- Session-cookie HttpOnly → `document.cookie` не годится; CDP
+  `Storage.getCookies` читает и HttpOnly.
+- `sec_token` лежит в `window.ALIYUN_CONSOLE_CONFIG.SEC_TOKEN` на любой странице
+  консоли; обновляется через `GET https://home.qwencloud.com/tool/user/info.json`
+  → `data.secToken`. Живёт в рамках сессии.
+- Chromium-браузеры есть: `/usr/bin/chromium`, `/usr/bin/vivaldi`. CDP
+  (`--remote-debugging-port`) поддерживают оба. Новых зависимостей не нужно.
+- Плагины magpie (Bun/JS) умеют: спавнить процессы (`node:child_process`),
+  поднимать HTTP-listener (`node:http`), хранить креды per-provider
+  (`client.auth.set`), объявлять `auth.methods[].authorize`, `usage(getAuth)`,
+  `config.provider[id]`. Подтверждено по плагину kiro.
+- Usage-ответ (из HAR): `data.DataV2.data.data.per1MonthPercentage` (доля
+  использованного 0–1, полный double) + `per1MonthResetTime` (ms epoch). У
+  недельных планов — `per1WeekPercentage`/`per1WeekResetTime`. 5-часовое окно
+  международный usage-API не отдаёт (в HAR и во фронте только month/week) →
+  репортим Month (или Week).
+
+## Подходы
+
+1. **Управляемый браузер (CDP) — ВЫБРАН.** Плагин спавнит Chromium/Vivaldi с
+   выделенным постоянным профилем и debug-портом, открывает логин консоли,
+   пользователь входит, плагин читает cookie через CDP и берёт `sec_token` прямо
+   со страницы (`Runtime.evaluate`). Ровно сценарий пользователя; надёжно;
+   постоянный профиль → почти мгновенная переавторизация. Цена: отдельное окно,
+   CDP-обвязка (~200 строк).
+2. Чтение cookie из реального браузера (Vivaldi SQLite + расшифровка через
+   keyring). Отвергнут: хрупко (шифрование/профиль/блокировка БД), не «открывает
+   страницу», читает реальный профиль.
+3. OAuth loopback как у kiro. Невозможно: у международной консоли нет
+   OAuth/callback.
+
+## Дизайн
+
+### Структура плагина
+
+Один пакет `magpie-qwencloud` (OpenCode-provider-plugin, как kiro), грузится
+`magpie plugin add ./path`. Экспорт `async function QwenCloudPlugin({client, magpie})`:
+
+- `auth.provider = "qwencloud-token-plan"` (тот же id, что у пресета).
+- `auth.methods = [{ type: "oauth", label: "Qwen Cloud console (browser)",
+  authorize: cdpSignIn }]`.
+- `auth.usage(getAuth)` → окна (см. ниже).
+- `auth.refresh` — обновление `sec_token` при необходимости (не cookie).
+- `config(config)` — сохраняет существующие настройки провайдера (`...was`),
+  models/api/key пресета не трогает; loader НЕ предоставляем (модели served
+  пресетным ключом).
+- `provider.models` — не переопределяем.
+
+### Вход (cdpSignIn)
+
+1. Найти Chromium-бинарь (`chromium`, `vivaldi`, `google-chrome` по PATH).
+2. Запустить с `--user-data-dir=<storage>/browser-profile`
+   `--remote-debugging-port=<свободный порт>` `--no-first-run`
+   `--no-default-browser-check` `--new-window`
+   `https://home.qwencloud.com/analytics/token-plan/individual?region=ap-southeast-1`.
+   Не залогинен → редирект на SSO; пользователь входит сам.
+3. Дождаться `http://127.0.0.1:<port>/json/version` → `webSocketDebuggerUrl`,
+   открыть CDP WebSocket.
+4. Ждать завершения входа: поллить `Runtime.evaluate`
+   `window.ALIYUN_CONSOLE_CONFIG` — признак авторизации: `CURRENT_PK` непустой и
+   `SEC_TOKEN` не `"0"`. Таймаут ~5 мин, отмена через `magpie plugin login` cancel.
+   (Детект по конфигу страницы, а не по имени cookie — имена session-cookie в
+   HAR вырезаны; конфиг надёжнее.)
+5. Снять cookie для домена консоли через `Storage.getCookies` → собрать заголовок
+   `Cookie`. `sec_token` и `CURRENT_PK`/`ACCOUNT_NAME` взять из того же
+   `ALIYUN_CONSOLE_CONFIG` (без отдельного запроса).
+6. `client.auth.set({path:{id}, body:{type:"oauth", cookie, secToken,
+   region:"ap-southeast-1", account, expires:0}})`. Закрыть браузер (профиль
+   остаётся для следующего входа).
+
+### Чтение usage (auth.usage)
+
+- `getAuth()` → `{cookie, secToken, region}`. Нет → `{error:"not signed in",
+  signIn:"kept"}`.
+- POST `https://ap-southeast-1-cs-data.qwencloud.com/data/api.json?product=sfm_bailian&action=IntlBroadScopeAspnGateway&api=zeldaHttp.apikeyMgr.%2Ftokenplan%2Fpersonal%2Fapi%2Fv2%2Fusage`
+  с `Cookie`, form-body `product/action/sec_token/region/params={Api,Data:{cornerstoneParam},V:"1.0"}`
+  (точно как в HAR; готовый скрипт-референс `qwen-usage.sh`).
+- `per1MonthPercentage` (или `per1WeekPercentage`) → окно
+  `{name:"Month"|"Week", used: p*100, resetsAt: ISO(per1MonthResetTime)}`.
+  Ответ `{user: account, plan, windows:[…], signIn:"renewed"}`.
+- `sec_token` протух → обновить через `/tool/user/info.json` (с cookie) и
+  повторить; cookie протухла (`NotLogined`) → `{error, signIn:"expired"}` →
+  magpie алертит, строка предлагает Sign in again.
+
+### Переавторизация
+
+`magpie plugin login qwencloud-token-plan` → cdpSignIn снова. Постоянный профиль
+уже залогинен → окно открывается на консоли, плагин сразу снимает свежие cookie.
+`magpie plugin logout qwencloud-token-plan` — забыть вход.
+
+### Размещение
+
+Плагин — отдельный репозиторий `~/projects/magpie-qwencloud` (создаётся на
+этапе реализации). Док сейчас в workspace потока.
+
+## Решения, принятые мной (builder calls)
+
+- Детект завершения входа по `ALIYUN_CONSOLE_CONFIG` (CURRENT_PK/SEC_TOKEN), а не
+  по имени session-cookie.
+- `sec_token` берём со страницы через CDP `Runtime.evaluate` (без отдельного
+  запроса при входе); при чтении usage обновляем через `/tool/user/info.json`.
+- Окно только Month/Week (5h международный API не отдаёт).
+- Профиль браузера постоянный, выделенный; браузер закрывается после снятия
+  cookie.
+
+## Что осталось builder'у / spike
+
+- **Привязка к существующему пресетному провайдеру (главная неопределённость).**
+  Шаг 1 реализации — микро-spike: пустой плагин с `auth.provider =
+  "qwencloud-token-plan"` + `config` merge → проверить, что magpie принимает
+  плагинный вход/usage поверх пресетного ключа и модели продолжают served
+  ключом. Если same-id конфликтует — fallback: отдельный usage-only провайдер
+  `qwencloud-plan` (`models: none`), окна показываются отдельной карточкой.
+- Точный form-body и заголовки usage-запроса — из HAR (готово в `qwen-usage.sh`).
+- Выбор свободного порта и ожидание CDP — стандартные.
+
+## Проверка
+
+- `magpie plugin add ./magpie-qwencloud` грузится; `magpie plugin login
+  qwencloud-token-plan` открывает браузер; после входа окно Month появляется в
+  `magpie accounts` / `quotas.json` / UI.
+- Значение `used` совпадает с `per1MonthPercentage*100` из консоли.
+- Повторный `login` обновляет cookie без полного логина (постоянный профиль).
+- Протухшая cookie → `signIn:"expired"`, алерт, повторный вход чинит.
+- Модели провайдера по-прежнему served пресетным ключом (плагин их не трогает).
